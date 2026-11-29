@@ -111,17 +111,31 @@ function renderLogin(message = '') {
     const form = event.currentTarget;
     const button = $('button[type="submit"]', form);
     button.disabled = true;
-    const { data, error } = await db.auth.signInWithPassword({ email: form.email.value.trim(), password: form.password.value });
-    button.disabled = false;
-    if (error) return renderLogin(error.message);
-    authUser = data.user;
-    startApp();
+    button.textContent = 'Signing in…';
+    try {
+      const { data, error } = await db.auth.signInWithPassword({ email: form.email.value.trim(), password: form.password.value });
+      if (error) return renderLogin(error.message);
+      if (!data.user) return renderLogin('We could not sign you in. Please try again.');
+      authUser = data.user;
+      await startApp();
+    } catch (error) {
+      renderLogin('Sign-in could not be completed. ' + userFacingError(error));
+    } finally {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'Sign in';
+      }
+    }
   };
   $('#forgotPassword').onclick = async () => {
     const email = prompt('Enter the email address for this account.');
     if (!email) return;
-    const { error } = await db.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + location.pathname });
-    toast(error ? error.message : 'Password-reset instructions have been sent.');
+    try {
+      const { error } = await db.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + location.pathname });
+      toast(error ? error.message : 'Password-reset instructions have been sent.');
+    } catch (error) {
+      toast('Password reset could not be started. ' + userFacingError(error));
+    }
   };
 }
 
