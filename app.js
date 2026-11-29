@@ -105,7 +105,7 @@ function renderLogin(message = '') {
     (message ? '<div class="notice error">' + esc(message) + '</div>' : '') +
     '<div class="field"><label>Email</label><input name="email" type="email" autocomplete="email" required></div>' +
     '<div class="field"><label>Password</label><input name="password" type="password" autocomplete="current-password" required></div>' +
-    '<button class="primary" style="width:100%">Sign in</button><p><button type="button" class="mutedlink" id="forgotPassword">Forgot password?</button></p></form></main>';
+    '<button type="submit" class="primary" style="width:100%">Sign in</button><p><button type="button" class="mutedlink" id="forgotPassword">Forgot password?</button></p></form></main>';
   $('#loginForm').onsubmit = async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -128,10 +128,10 @@ function renderLogin(message = '') {
     }
   };
   $('#forgotPassword').onclick = async () => {
-    const email = prompt('Enter the email address for this account.');
-    if (!email) return;
+    const email = $('#loginForm').email.value.trim();
+    if (!email) return renderLogin('Enter your email address first, then select “Forgot password?”');
     try {
-      const { error } = await db.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + location.pathname });
+      const { error } = await db.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
       toast(error ? error.message : 'Password-reset instructions have been sent.');
     } catch (error) {
       toast('Password reset could not be started. ' + userFacingError(error));
