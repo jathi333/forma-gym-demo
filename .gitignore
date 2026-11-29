@@ -1,4 +1,5 @@
 config.js
+!api/config.js
 .env
 .env.*
 !config.example.js
