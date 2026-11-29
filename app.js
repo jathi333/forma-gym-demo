@@ -101,7 +101,7 @@ async function boot() {
 }
 
 function renderLogin(message = '') {
-  $('#app').innerHTML = '<main class="auth"><form id="loginForm" class="authcard"><div class="loginmark">TC</div><h1>Welcome back</h1><p>Sign in with the account created by your gym administrator.</p>' +
+  $('#app').innerHTML = '<main class="auth"><form id="loginForm" class="authcard"><div class="loginmark">TC</div><h1>Trainer sign in</h1><p>Only authorised trainers can access this workspace. Client records are managed by your trainer.</p>' +
     (message ? '<div class="notice error">' + esc(message) + '</div>' : '') +
     '<div class="field"><label>Email</label><input name="email" type="email" autocomplete="email" required></div>' +
     '<div class="field"><label>Password</label><input name="password" type="password" autocomplete="current-password" required></div>' +
@@ -160,14 +160,13 @@ async function startApp() {
     return renderLogin('This account has been deactivated. Please contact the gym.');
   }
   currentMember = data;
-  if (isStaff()) {
-    await loadMembers();
-    await loadBranches();
-    if (!selectedMemberId && members.length) selectedMemberId = members[0].id;
-  } else {
-    members = [currentMember];
-    selectedMemberId = currentMember.id;
+  if (!isStaff()) {
+    await db.auth.signOut();
+    return renderLogin('This portal is for trainer accounts only. Your trainer manages your membership record.');
   }
+  await loadMembers();
+  await loadBranches();
+  if (!selectedMemberId) selectedMemberId = members.find((member) => member.role === 'member')?.id;
   await loadMemberData(selectedMemberId);
   subscribe();
   render();
@@ -285,9 +284,9 @@ async function flushQueue() {
 }
 
 function shell(title, body, active) {
-  const staffNav = isStaff() ? '<button data-nav="overview" class="' + (active === 'overview' ? 'active' : '') + '"><span class="ico">▦</span>Members</button>' +
-    '<button data-nav="import" class="' + (active === 'import' ? 'active' : '') + '"><span class="ico">⇅</span>Legacy import</button>' : '';
-  $('#app').innerHTML = '<div class="app"><aside class="sidebar"><div class="brand"><span class="mark">TC</span>TRANSFORMATION CLUB</div><div class="coachbox"><div class="avatar">' + esc(initials(currentMember.full_name)) + '</div><div><strong>' + esc(currentMember.full_name) + '</strong><small>' + esc(currentMember.role) + '</small></div></div><div class="caption">GYM WORKSPACE</div><nav class="nav">' + staffNav + (!isStaff() ? '<button data-nav="detail" class="' + (active === 'detail' ? 'active' : '') + '"><span class="ico">▦</span>My dashboard</button>' : '') + '</nav><div class="sidefoot"><b>Cloud-synced member records</b><p>Private data is available on every signed-in device.</p></div></aside><main class="main"><header class="top"><div class="crumb">TRANSFORMATION CLUB <span style="margin:0 7px">/</span><b>' + esc(title) + '</b></div><div class="topright"><span class="status syncStatus"></span><button id="signOut" class="secondary">Log out</button><div class="avatar">' + esc(initials(currentMember.full_name)) + '</div></div></header><section class="content">' + body + '</section></main></div>';
+  const staffNav = '<button data-nav="overview" class="' + (active === 'overview' ? 'active' : '') + '"><span class="ico">▦</span>Members</button>' +
+    '<button data-nav="import" class="' + (active === 'import' ? 'active' : '') + '"><span class="ico">⇅</span>Legacy import</button>';
+  $('#app').innerHTML = '<div class="app"><aside class="sidebar"><div class="brand"><span class="mark">TC</span>TRANSFORMATION CLUB</div><div class="coachbox"><div class="avatar">' + esc(initials(currentMember.full_name)) + '</div><div><strong>' + esc(currentMember.full_name) + '</strong><small>trainer workspace</small></div></div><div class="caption">TRAINER WORKSPACE</div><nav class="nav">' + staffNav + '</nav><div class="sidefoot"><b>Cloud-synced member records</b><p>Clients do not sign in to this workspace.</p></div></aside><main class="main"><header class="top"><div class="crumb">TRANSFORMATION CLUB <span style="margin:0 7px">/</span><b>' + esc(title) + '</b></div><div class="topright"><span class="status syncStatus"></span><button id="signOut" class="secondary">Log out</button><div class="avatar">' + esc(initials(currentMember.full_name)) + '</div></div></header><section class="content">' + body + '</section></main></div>';
   $$('#app [data-nav]').forEach((button) => button.onclick = () => {
     page = button.dataset.nav;
     render();
@@ -297,16 +296,17 @@ function shell(title, body, active) {
 }
 
 function render() {
-  if (page === 'import' && isAdmin()) return renderImport();
-  if (page === 'overview' && isStaff()) return renderOverview();
+  if (page === 'import') return renderImport();
+  if (page === 'overview') return renderOverview();
   return renderDetail();
 }
 
 function renderOverview() {
-  const active = members.filter((member) => member.is_active).length;
-  const unprovisioned = members.filter((member) => !member.auth_user_id).length;
-  const rows = members.map((member) => '<tr><td><div class="membercell"><div class="avatar">' + esc(initials(member.full_name)) + '</div><button class="memberlink" data-open="' + esc(member.id) + '">' + esc(member.full_name) + '</button></div></td><td>' + esc(member.member_code || '—') + '</td><td>' + esc(member.email || 'Not provisioned') + '</td><td><span class="badge ' + (member.is_active ? '' : 'inactive') + '">' + (member.is_active ? 'active' : 'inactive') + '</span></td><td><button class="secondary" data-open="' + esc(member.id) + '">Open</button></td></tr>').join('');
-  shell('Members', '<div class="head"><div><div class="eyebrow">MEMBER MANAGEMENT</div><h1>Gym overview</h1><p>Secure member accounts and live records in one place.</p></div><div class="actions">' + (isAdmin() ? '<button class="primary" id="addMember">＋ Register member</button>' : '') + '</div></div><div class="cards"><article class="card stat"><div class="statlabel">Total members <span class="statico">♧</span></div><div class="statnum">' + members.length + '</div><div class="statfoot">Cloud records</div></article><article class="card stat"><div class="statlabel">Active accounts <span class="statico">✓</span></div><div class="statnum">' + active + '</div><div class="statfoot">Can sign in</div></article><article class="card stat"><div class="statlabel">Needs login <span class="statico">◷</span></div><div class="statnum">' + unprovisioned + '</div><div class="statfoot">Imported legacy records</div></article><article class="card stat"><div class="statlabel">Cloud status <span class="statico">☁</span></div><div class="statnum">Live</div><div class="statfoot">Realtime enabled</div></article></div><article class="card panel"><div class="ph"><h2>Member directory</h2><span class="hint">Members can access only their own records.</span></div><div class="tablewrap"><table class="table"><thead><tr><th>MEMBER</th><th>MEMBER ID</th><th>LOGIN</th><th>STATUS</th><th></th></tr></thead><tbody>' + (rows || '<tr><td colspan="5" class="empty">No members yet.</td></tr>') + '</tbody></table></div></article>', 'overview');
+  const clients = members.filter((member) => member.role === 'member');
+  const active = clients.filter((member) => member.is_active).length;
+  const paymentsDue = clients.filter((member) => member.payment_status !== 'paid').length;
+  const rows = clients.map((member) => '<tr><td><div class="membercell"><div class="avatar">' + esc(initials(member.full_name)) + '</div><button class="memberlink" data-open="' + esc(member.id) + '">' + esc(member.full_name) + '</button></div></td><td>' + esc(member.member_code || '—') + '</td><td>' + esc(member.phone || member.email || '—') + '</td><td>' + esc(member.membership_plan || '—') + '</td><td><span class="badge ' + (member.is_active ? '' : 'inactive') + '">' + (member.is_active ? 'active' : 'inactive') + '</span></td><td><button class="secondary" data-open="' + esc(member.id) + '">Open</button></td></tr>').join('');
+  shell('Members', '<div class="head"><div><div class="eyebrow">TRAINER-LED MEMBER MANAGEMENT</div><h1>Gym overview</h1><p>Add and manage client records here. Clients do not need a login.</p></div><div class="actions"><button class="primary" id="addMember">＋ Register member</button></div></div><div class="cards"><article class="card stat"><div class="statlabel">Total members <span class="statico">♧</span></div><div class="statnum">' + clients.length + '</div><div class="statfoot">Trainer-managed records</div></article><article class="card stat"><div class="statlabel">Active memberships <span class="statico">✓</span></div><div class="statnum">' + active + '</div><div class="statfoot">Current clients</div></article><article class="card stat"><div class="statlabel">Payments to review <span class="statico">◷</span></div><div class="statnum">' + paymentsDue + '</div><div class="statfoot">Pending or overdue</div></article><article class="card stat"><div class="statlabel">Cloud status <span class="statico">☁</span></div><div class="statnum">Live</div><div class="statfoot">Realtime enabled</div></article></div><article class="card panel"><div class="ph"><h2>Member directory</h2><span class="hint">Only trainers can access these records.</span></div><div class="tablewrap"><table class="table"><thead><tr><th>MEMBER</th><th>MEMBER ID</th><th>CONTACT</th><th>PLAN</th><th>STATUS</th><th></th></tr></thead><tbody>' + (rows || '<tr><td colspan="6" class="empty">No members yet. Select “Register member” to add the first client.</td></tr>') + '</tbody></table></div></article>', 'overview');
   $$('#app [data-open]').forEach((button) => button.onclick = async () => {
     selectedMemberId = button.dataset.open;
     page = 'detail'; detailTab = 'health'; reportRangeIndex = -1;
@@ -388,9 +388,9 @@ function monthlyBody(member) {
   return '<article class="card panel"><div class="ph"><h2>Monthly fitness report</h2><div class="actions"><button class="secondary no-print" id="printMonthly">Generate PDF / Print</button>' + (isStaff() ? '<button class="primary no-print" id="newComment">＋ Trainer comment</button>' : '') + '</div></div><div class="field no-print" style="max-width:260px"><label>Reporting month</label><input id="reportMonth" type="month" value="' + esc(reportMonth) + '"></div><div id="printableMonthly"><div class="notice"><b>' + esc(member.full_name) + '</b><br>' + esc(new Date(reportMonth + '-01T12:00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' })) + '</div><section class="report-section"><h3>Health sessions</h3>' + line(health, (item) => '<li>' + esc(item.report_date) + ' · ' + esc(item.session) + ': ' + esc(item.notes || 'Recorded') + '</li>') + '</section><section class="report-section"><h3>Workout sessions and muscle groups</h3>' + line(workouts, (item) => '<li>' + esc(item.workout_date) + ' · ' + esc(item.session) + ' · ' + esc(item.title) + ': ' + esc((item.muscle_group_names || []).join(', ') || 'No muscle groups') + '</li>') + '</section><section class="report-section"><h3>Diet plan and water</h3>' + line(diet, (item) => '<li>' + esc(item.diet_date) + ' · ' + esc(item.meal) + ': ' + esc(item.food_name) + '</li>') + line(water, (item) => '<li>' + esc(item.intake_date) + ': ' + (Number(item.amount_ml) / 1000).toFixed(2) + ' L</li>') + '</section><section class="report-section"><h3>Trainer/admin comments</h3>' + commentHtml + '</section></div></article>';
 }
 function profileBody(member) {
-  const adminControls = isAdmin() ? '<div class="actions"><button class="primary" id="editMember">Edit member</button><button class="' + (member.is_active ? 'danger' : 'primary') + '" id="toggleMember">' + (member.is_active ? 'Deactivate account' : 'Reactivate account') + '</button>' + (!member.auth_user_id ? '<button class="secondary" id="provisionMember">Create login</button>' : '') + '</div>' : '';
-  const privateDetails = isStaff() ? '<p class="hint">Joined ' + esc(member.joining_date) + ' · Membership ' + esc(member.membership_start || '—') + ' to ' + esc(member.membership_expiry || '—') + '</p>' : '<p class="hint">Your account and records are private and synced securely.</p>';
-  return '<article class="card panel"><div class="ph"><h2>' + (isStaff() ? 'Member profile' : 'My profile') + '</h2>' + adminControls + '</div><div class="notice"><b>' + esc(member.full_name) + '</b><br>' + esc(member.email || '') + (member.phone ? ' · ' + esc(member.phone) : '') + privateDetails + '</div></article>';
+  const controls = '<div class="actions"><button class="primary" id="editMember">Edit member</button><button class="' + (member.is_active ? 'danger' : 'primary') + '" id="toggleMember">' + (member.is_active ? 'Deactivate membership' : 'Reactivate membership') + '</button></div>';
+  const membershipDetails = '<p class="hint">Joined ' + esc(member.joining_date) + ' · Membership ' + esc(member.membership_start || '—') + ' to ' + esc(member.membership_expiry || '—') + '</p>';
+  return '<article class="card panel"><div class="ph"><h2>Member profile</h2>' + controls + '</div><div class="notice"><b>' + esc(member.full_name) + '</b><br>' + esc(member.email || '') + (member.phone ? ' · ' + esc(member.phone) : '') + membershipDetails + '</div></article>';
 }
 
 function bindDetail(member) {
@@ -420,7 +420,6 @@ function bindDetail(member) {
   $$('#app [data-comment]').forEach((button) => button.onclick = () => commentForm(memberData.comments.find((item) => item.id === button.dataset.comment)));
   if ($('#editMember')) $('#editMember').onclick = () => memberForm(member);
   if ($('#toggleMember')) $('#toggleMember').onclick = () => toggleMember(member);
-  if ($('#provisionMember')) $('#provisionMember').onclick = () => provisionMember(member);
 }
 
 function modal(title, description, body, submitText) {
@@ -489,40 +488,31 @@ function branchOptions(selected) {
 }
 function memberForm(member) {
   const edit = Boolean(member);
-  const form = modal(edit ? 'Edit member' : 'Register member', edit ? 'Only administrators can change account and membership details.' : 'An individual login account is created securely through Supabase Auth.', '<div class="formgrid"><div class="field"><label>Full name</label><input name="name" required value="' + esc(member?.full_name || '') + '"></div><div class="field"><label>Email</label><input name="email" type="email" ' + (edit ? 'disabled' : 'required') + ' value="' + esc(member?.email || '') + '"></div>' + (!edit ? '<div class="field"><label>Temporary password</label><input name="password" type="password" minlength="8" required></div>' : '') + '<div class="field"><label>Phone</label><input name="phone" value="' + esc(member?.phone || '') + '"></div><div class="field"><label>Joining date</label><input name="joiningDate" type="date" required value="' + esc(member?.joining_date || today()) + '"></div><div class="field"><label>Membership start</label><input name="membershipStart" type="date" value="' + esc(member?.membership_start || '') + '"></div><div class="field"><label>Membership expiry</label><input name="membershipExpiry" type="date" value="' + esc(member?.membership_expiry || '') + '"></div><div class="field"><label>Plan</label><input name="membershipPlan" value="' + esc(member?.membership_plan || 'Monthly') + '"></div><div class="field"><label>Payment</label><select name="paymentStatus">' + ['paid', 'pending', 'overdue'].map((status) => '<option ' + ((member?.payment_status || 'pending') === status ? 'selected' : '') + '>' + status + '</option>').join('') + '</select></div><div class="field"><label>Branch</label><select name="branchId">' + branchOptions(member?.branch_id) + '</select></div><div class="field wide"><label>Admin notes</label><textarea name="notes">' + esc(member?.profile_notes || '') + '</textarea></div></div>', edit ? 'Save changes' : 'Create member and login');
+  const form = modal(edit ? 'Edit member' : 'Register member', edit ? 'Update this client’s contact and membership information.' : 'Create a client record. This does not create a client login.', '<div class="formgrid"><div class="field"><label>Full name</label><input name="name" required value="' + esc(member?.full_name || '') + '"></div><div class="field"><label>Email (optional)</label><input name="email" type="email" value="' + esc(member?.email || '') + '"></div><div class="field"><label>Phone</label><input name="phone" value="' + esc(member?.phone || '') + '"></div><div class="field"><label>Joining date</label><input name="joiningDate" type="date" required value="' + esc(member?.joining_date || today()) + '"></div><div class="field"><label>Membership start</label><input name="membershipStart" type="date" value="' + esc(member?.membership_start || '') + '"></div><div class="field"><label>Membership expiry</label><input name="membershipExpiry" type="date" value="' + esc(member?.membership_expiry || '') + '"></div><div class="field"><label>Plan</label><input name="membershipPlan" value="' + esc(member?.membership_plan || 'Monthly') + '"></div><div class="field"><label>Payment</label><select name="paymentStatus">' + ['paid', 'pending', 'overdue'].map((status) => '<option ' + ((member?.payment_status || 'pending') === status ? 'selected' : '') + '>' + status + '</option>').join('') + '</select></div><div class="field"><label>Branch</label><select name="branchId">' + branchOptions(member?.branch_id) + '</select></div><div class="field wide"><label>Trainer notes</label><textarea name="notes">' + esc(member?.profile_notes || '') + '</textarea></div></div>', edit ? 'Save changes' : 'Save member');
   form.onsubmit = async (event) => {
     event.preventDefault();
     const fields = event.currentTarget;
-    const values = { fullName: fields.name.value.trim(), email: fields.email.value.trim(), password: fields.password?.value, phone: fields.phone.value.trim(), joiningDate: fields.joiningDate.value, membershipStart: fields.membershipStart.value || null, membershipExpiry: fields.membershipExpiry.value || null, membershipPlan: fields.membershipPlan.value.trim(), paymentStatus: fields.paymentStatus.value, branchId: fields.branchId.value || null, profileNotes: fields.notes.value.trim() };
+    const values = { fullName: fields.name.value.trim(), email: fields.email.value.trim() || null, phone: fields.phone.value.trim(), joiningDate: fields.joiningDate.value, membershipStart: fields.membershipStart.value || null, membershipExpiry: fields.membershipExpiry.value || null, membershipPlan: fields.membershipPlan.value.trim(), paymentStatus: fields.paymentStatus.value, branchId: fields.branchId.value || null, profileNotes: fields.notes.value.trim() };
     if (edit) {
-      const { error } = await db.from('members').update({ full_name: values.fullName, phone: values.phone, joining_date: values.joiningDate, membership_start: values.membershipStart, membership_expiry: values.membershipExpiry, membership_plan: values.membershipPlan, payment_status: values.paymentStatus, branch_id: values.branchId, profile_notes: values.profileNotes }).eq('id', member.id);
+      const { error } = await db.from('members').update({ full_name: values.fullName, email: values.email, phone: values.phone, joining_date: values.joiningDate, membership_start: values.membershipStart, membership_expiry: values.membershipExpiry, membership_plan: values.membershipPlan, payment_status: values.paymentStatus, branch_id: values.branchId, profile_notes: values.profileNotes }).eq('id', member.id);
       if (error) return toast(error.message);
       await refreshCurrent(); $('#modalHost').innerHTML = ''; toast('Member updated.');
     } else {
-      const { error } = await db.functions.invoke('manage-member', { body: { action: 'create', ...values } });
+      const { error } = await db.from('members').insert({ full_name: values.fullName, email: values.email, phone: values.phone, joining_date: values.joiningDate, membership_start: values.membershipStart, membership_expiry: values.membershipExpiry, membership_plan: values.membershipPlan || 'Monthly', payment_status: values.paymentStatus, branch_id: values.branchId, profile_notes: values.profileNotes, role: 'member', is_active: true });
       if (error) return toast(error.message);
-      await loadMembers(); $('#modalHost').innerHTML = ''; render(); toast('Member account created.');
+      await loadMembers(); $('#modalHost').innerHTML = ''; render(); toast('Member record created.');
     }
   };
 }
 async function toggleMember(member) {
   const action = member.is_active ? 'deactivate' : 'activate';
-  if (!confirm((action === 'deactivate' ? 'Deactivate' : 'Reactivate') + ' this login account?')) return;
-  const { error } = await db.functions.invoke('manage-member', { body: { action, memberId: member.id } });
+  if (!confirm((action === 'deactivate' ? 'Deactivate' : 'Reactivate') + ' this membership?')) return;
+  const { error } = await db.from('members').update({ is_active: action === 'activate' }).eq('id', member.id);
   if (error) return toast(error.message);
-  await refreshCurrent(); toast('Account ' + (action === 'activate' ? 'reactivated.' : 'deactivated.'));
-}
-function provisionMember(member) {
-  const form = modal('Create member login', 'This imported member has no credentials yet.', '<div class="field"><label>Email</label><input name="email" type="email" required></div><div class="field"><label>Temporary password</label><input name="password" type="password" minlength="8" required></div>', 'Create login');
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    const { error } = await db.functions.invoke('manage-member', { body: { action: 'provision', memberId: member.id, email: event.currentTarget.email.value.trim(), password: event.currentTarget.password.value } });
-    if (error) return toast(error.message);
-    await refreshCurrent(); $('#modalHost').innerHTML = ''; toast('Login created.');
-  };
+  await refreshCurrent(); toast('Membership ' + (action === 'activate' ? 'reactivated.' : 'deactivated.'));
 }
 function renderImport() {
-  shell('Legacy import', '<div class="head"><div><div class="eyebrow">PRESERVE EXISTING DATA</div><h1>Import browser records</h1><p>Migrate the prior site’s local backup into protected cloud records.</p></div></div><div class="grid equal"><article class="card panel"><div class="ph"><h2>Import from this browser</h2></div><p class="hint">Reads the old Forma Gym browser data only when it exists on this device.</p><button class="primary" id="importBrowser">Import browser records</button></article><article class="card panel"><div class="ph"><h2>Import JSON backup</h2></div><p class="hint">Use a backup exported by the earlier site.</p><input id="legacyFile" type="file" accept="application/json"><button class="secondary" style="margin-top:10px" id="importFile">Import selected backup</button></article></div><article class="card panel" style="margin-top:14px"><div class="notice warn"><b>Important:</b> legacy records can be migrated without passwords. Create a login for each imported member from that member’s profile after the import.</div></article>', 'import');
+  shell('Legacy import', '<div class="head"><div><div class="eyebrow">PRESERVE EXISTING DATA</div><h1>Import browser records</h1><p>Migrate the prior site’s local backup into trainer-managed cloud records.</p></div></div><div class="grid equal"><article class="card panel"><div class="ph"><h2>Import from this browser</h2></div><p class="hint">Reads the old Forma Gym browser data only when it exists on this device.</p><button class="primary" id="importBrowser">Import browser records</button></article><article class="card panel"><div class="ph"><h2>Import JSON backup</h2></div><p class="hint">Use a backup exported by the earlier site.</p><input id="legacyFile" type="file" accept="application/json"><button class="secondary" style="margin-top:10px" id="importFile">Import selected backup</button></article></div><article class="card panel" style="margin-top:14px"><div class="notice warn"><b>Important:</b> imported records remain trainer-managed. Clients do not receive a login.</div></article>', 'import');
   $('#importBrowser').onclick = () => {
     try {
       const legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null');
@@ -559,7 +549,7 @@ async function importLegacy(legacy) {
       const comments = (old.comments || []).map((item) => ({ id: uuid(), member_id: saved.id, report_month: (item.date || old.joiningDate || today()).slice(0, 7) + '-01', comment_text: item.text || '', author_name: item.coach || 'Legacy coach' })).filter((item) => item.comment_text.trim());
       if (comments.length) await db.from('monthly_report_comments').insert(comments);
     }
-    await loadMembers(); page = 'overview'; render(); toast('Legacy records imported. Create member logins as needed.');
+    await loadMembers(); page = 'overview'; render(); toast('Legacy records imported. They are ready for trainer management.');
   } catch (error) { toast('Import stopped: ' + userFacingError(error)); }
   finally { saving = false; setStatus(); }
 }
