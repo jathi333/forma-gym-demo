@@ -64,3 +64,23 @@ export function weeklySummary(range, data) {
     sessionCount: SESSIONS.filter((session) => health.some((item) => item.session === session)).length
   };
 }
+
+export function weekComparisonMetrics(summary, measurementNames) {
+  const records = [...(summary.measurements || [])].sort((a, b) =>
+    String(b.measured_on).localeCompare(String(a.measured_on)) ||
+    String(b.created_at || '').localeCompare(String(a.created_at || ''))
+  );
+  const latest = (getValue) => {
+    for (const record of records) {
+      const value = getValue(record);
+      if (value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))) return Number(value);
+    }
+    return null;
+  };
+  return {
+    attendance: (summary.attendance || []).filter((entry) => ['present', 'late'].includes(entry.status)).length,
+    workouts: (summary.workouts || []).filter((entry) => entry.completed !== false).length,
+    weight: latest((entry) => entry.weight_kg),
+    measurements: Object.fromEntries(measurementNames.map((name) => [name, latest((entry) => entry.measurements?.[name])]))
+  };
+}

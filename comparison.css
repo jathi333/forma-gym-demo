@@ -1,0 +1,13 @@
+.week-compare{margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
+.week-compare h2{font:700 14px Manrope;margin:0 0 12px}
+.compare-select{max-width:400px}
+.compare-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px;margin-top:15px}
+.compare-metric{padding:13px;border:1px solid var(--line);border-radius:10px;break-inside:avoid}
+.compare-metric h3{font:700 12px Manrope;margin:0 0 10px}
+.compare-bar-line{display:grid;grid-template-columns:48px minmax(30px,1fr) minmax(54px,auto);gap:7px;align-items:center;font-size:10px;margin:8px 0;color:var(--muted)}
+.compare-bar-line strong{text-align:right;color:var(--ink);font-size:10px}
+.compare-track{height:10px;background:#303832;border-radius:8px;overflow:hidden}
+.compare-fill{height:100%;border-radius:8px}
+.compare-fill.current{background:#b8f34a}
+.compare-fill.previous{background:#70b5d2}
+@media print{.compare-bar-line strong{color:#111}.compare-track{background:#ddd;print-color-adjust:exact}.compare-fill{print-color-adjust:exact}}

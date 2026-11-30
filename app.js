@@ -1,4 +1,4 @@
-import { SESSIONS, monthBounds, weeklyRanges, weeklySummary } from './src/reporting.js';
+import { SESSIONS, monthBounds, weeklyRanges, weeklySummary, weekComparisonMetrics } from './src/reporting.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -18,6 +18,7 @@ let page = 'overview';
 let detailTab = 'health';
 let memberData = emptyMemberData();
 let reportRangeIndex = -1;
+let compareRangeIndex = -1;
 let reportMonth = today().slice(0, 7);
 let channel;
 let saving = false;
@@ -92,8 +93,8 @@ async function boot() {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
     });
     const hash = new URLSearchParams(location.hash.replace(/^#/, ''));
-    if (hash.get('type') === 'recovery') return renderPasswordRecovery();
     const { data } = await db.auth.getSession();
+    if (['recovery', 'invite'].includes(hash.get('type'))) return renderPasswordRecovery();
     if (!data.session) return renderLogin();
     authUser = data.session.user;
     await startApp();
@@ -314,7 +315,7 @@ function renderOverview() {
   shell('Members', '<div class="head"><div><div class="eyebrow">TRAINER-LED MEMBER MANAGEMENT</div><h1>Gym overview</h1><p>Add and manage client records here. Clients do not need a login.</p></div><div class="actions"><button class="primary" id="addMember">＋ Register member</button></div></div><div class="cards"><article class="card stat"><div class="statlabel">Total members <span class="statico">♧</span></div><div class="statnum">' + clients.length + '</div><div class="statfoot">Trainer-managed records</div></article><article class="card stat"><div class="statlabel">Active memberships <span class="statico">✓</span></div><div class="statnum">' + active + '</div><div class="statfoot">Current clients</div></article><article class="card stat"><div class="statlabel">Payments to review <span class="statico">◷</span></div><div class="statnum">' + paymentsDue + '</div><div class="statfoot">Pending or overdue</div></article><article class="card stat"><div class="statlabel">Cloud status <span class="statico">☁</span></div><div class="statnum">Live</div><div class="statfoot">Realtime enabled</div></article></div><article class="card panel"><div class="ph"><h2>Member directory</h2><span class="hint">Only trainers can access these records.</span></div><div class="tablewrap"><table class="table"><thead><tr><th>MEMBER</th><th>MEMBER ID</th><th>CONTACT</th><th>PLAN</th><th>STATUS</th><th></th></tr></thead><tbody>' + (rows || '<tr><td colspan="6" class="empty">No members yet. Select “Register member” to add the first client.</td></tr>') + '</tbody></table></div></article>', 'overview');
   $$('#app [data-open]').forEach((button) => button.onclick = async () => {
     selectedMemberId = button.dataset.open;
-    page = 'detail'; detailTab = 'health'; reportRangeIndex = -1;
+    page = 'detail'; detailTab = 'health'; reportRangeIndex = -1; compareRangeIndex = -1;
     await loadMemberData(selectedMemberId); subscribe(); render();
   });
   if ($('#addMember')) $('#addMember').onclick = () => memberForm();
@@ -391,7 +392,22 @@ function weeklyBody(member) {
   const attendance = summary.attendance.length ? summary.attendance.map((item) => '<li>' + esc(item.attendance_date) + ': ' + esc(item.status) + '</li>').join('') : '<li>No Data</li>';
   const measurements = summary.measurements.length ? summary.measurements.map((item) => '<li>' + esc(item.measured_on) + ': ' + esc(MEASUREMENTS.filter((name) => item.measurements?.[name] != null).map((name) => name + ' ' + item.measurements[name] + ' in').join(', ') || 'No body measurements') + (item.weight_kg != null ? ' · ' + esc(item.weight_kg) + ' kg' : '') + '</li>').join('') : '<li>No Data</li>';
   const options = ranges.map((item, index) => '<option value="' + index + '" ' + (index === reportRangeIndex ? 'selected' : '') + '>Week ' + (index + 1) + ' · ' + esc(item.start) + ' – ' + esc(item.end) + '</option>').join('');
-  return '<article class="card panel"><div class="ph"><h2>Weekly report</h2><button class="secondary no-print" id="printWeekly">Print / PDF</button></div><div class="field" style="max-width:400px"><label>Reporting period</label><select id="weekRange">' + options + '</select></div><div class="notice"><b>' + esc(range.start) + ' – ' + esc(range.end) + '</b><br>Week 1 begins on the joining date. Each week covers seven days.</div><div class="grid equal" style="margin-top:14px"><section class="report-section"><h3>Attendance</h3><ul>' + attendance + '</ul><h3>Health sessions</h3><ul>' + sessions + '</ul><h3>Workouts and muscle groups</h3><ul>' + workout + '</ul></section><section class="report-section"><h3>Measurements</h3><ul>' + measurements + '</ul><h3>Diet plan</h3><ul>' + diet + '</ul><h3>Water intake</h3><ul>' + water + '</ul></section></div></article>';
+  return '<article class="card panel"><div class="ph"><h2>Weekly report</h2><button class="secondary no-print" id="printWeekly">Print / PDF</button></div><div class="field" style="max-width:400px"><label>Reporting period</label><select id="weekRange">' + options + '</select></div><div class="notice"><b>' + esc(range.start) + ' – ' + esc(range.end) + '</b><br>Week 1 begins on the joining date. Each week covers seven days.</div><div class="grid equal" style="margin-top:14px"><section class="report-section"><h3>Attendance</h3><ul>' + attendance + '</ul><h3>Health sessions</h3><ul>' + sessions + '</ul><h3>Workouts and muscle groups</h3><ul>' + workout + '</ul></section><section class="report-section"><h3>Measurements</h3><ul>' + measurements + '</ul><h3>Diet plan</h3><ul>' + diet + '</ul><h3>Water intake</h3><ul>' + water + '</ul></section></div>' + weeklyComparison(ranges) + '</article>';
+}
+function weeklyComparison(ranges) {
+  if (ranges.length < 2) return '<section class="week-compare"><h2>Weekly comparison</h2><p class="hint">Comparison becomes available when the member’s second week begins.</p></section>';
+  if (compareRangeIndex < 0 || compareRangeIndex >= ranges.length || compareRangeIndex === reportRangeIndex) compareRangeIndex = reportRangeIndex > 0 ? reportRangeIndex - 1 : 1;
+  const selected = weekComparisonMetrics(weeklySummary(ranges[reportRangeIndex], memberData), MEASUREMENTS);
+  const compared = weekComparisonMetrics(weeklySummary(ranges[compareRangeIndex], memberData), MEASUREMENTS);
+  const choices = ranges.map((range, index) => index === reportRangeIndex ? '' : '<option value="' + index + '" ' + (index === compareRangeIndex ? 'selected' : '') + '>Week ' + (index + 1) + ' · ' + esc(range.start) + ' – ' + esc(range.end) + '</option>').join('');
+  const group = (label, unit, a, b) => {
+    const max = Math.max(a ?? 0, b ?? 0, 1);
+    const bar = (value, kind, week) => '<div class="compare-bar-line"><span>Week ' + week + '</span><div class="compare-track"><div class="compare-fill ' + kind + '" style="width:' + (value === null ? 0 : Math.max(0, value) / max * 100) + '%"></div></div><strong>' + (value === null ? 'No data' : esc(value) + (unit ? ' ' + unit : '')) + '</strong></div>';
+    return '<div class="compare-metric"><h3>' + esc(label) + '</h3>' + bar(a, 'current', reportRangeIndex + 1) + bar(b, 'previous', compareRangeIndex + 1) + '</div>';
+  };
+  const measures = MEASUREMENTS.filter((name) => selected.measurements[name] !== null || compared.measurements[name] !== null).map((name) => group(name, 'in', selected.measurements[name], compared.measurements[name])).join('');
+  const weight = selected.weight !== null || compared.weight !== null ? group('Weight', 'kg', selected.weight, compared.weight) : '';
+  return '<section class="week-compare"><div class="ph"><h2>Weekly comparison</h2></div><div class="field no-print compare-select"><label for="compareWeek">Compare Week ' + (reportRangeIndex + 1) + ' with</label><select id="compareWeek">' + choices + '</select></div><p class="hint">Week ' + (reportRangeIndex + 1) + ' (' + esc(ranges[reportRangeIndex].start) + ' – ' + esc(ranges[reportRangeIndex].end) + ') compared with Week ' + (compareRangeIndex + 1) + ' (' + esc(ranges[compareRangeIndex].start) + ' – ' + esc(ranges[compareRangeIndex].end) + '). Attendance includes present and late days. Measurements show the latest value recorded in each week.</p><div class="compare-grid">' + group('Attendance', 'days', selected.attendance, compared.attendance) + group('Completed workouts', '', selected.workouts, compared.workouts) + weight + measures + '</div>' + (!weight && !measures ? '<p class="hint">Add measurements or weight to see those comparisons.</p>' : '') + '</section>';
 }
 function monthlyBody(member) {
   const range = monthBounds(reportMonth);
@@ -434,6 +450,7 @@ function bindDetail(member) {
     await persist(existing ? { mode: 'update', table: 'water_intake', id: existing.id, expected: existing.updated_at, data: { amount_ml: amount } } : { mode: 'insert', table: 'water_intake', id, data: { id, member_id: member.id, intake_date: today(), amount_ml: amount } });
   };
   if ($('#weekRange')) $('#weekRange').onchange = (event) => { reportRangeIndex = Number(event.target.value); render(); };
+  if ($('#compareWeek')) $('#compareWeek').onchange = (event) => { compareRangeIndex = Number(event.target.value); render(); };
   if ($('#printWeekly')) $('#printWeekly').onclick = () => window.print();
   if ($('#reportMonth')) $('#reportMonth').onchange = (event) => { reportMonth = event.target.value; render(); };
   if ($('#printMonthly')) $('#printMonthly').onclick = () => window.print();

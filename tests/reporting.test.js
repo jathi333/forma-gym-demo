@@ -1,12 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthBounds, weeklyRanges, weeklySummary } from '../src/reporting.js';
+import { monthBounds, weeklyRanges, weeklySummary, weekComparisonMetrics } from '../src/reporting.js';
 
 test('weeks begin on joining date and cover consecutive seven-day periods', () => {
   assert.deepEqual(weeklyRanges('2026-11-18', '2026-11-30'), [
     { start: '2026-11-18', end: '2026-11-24' },
     { start: '2026-11-25', end: '2026-12-01' }
   ]);
+});
+
+test('week comparison uses the latest recorded value for each measurement', () => {
+  const metrics = weekComparisonMetrics({
+    attendance: [{status: 'present'}, {status: 'late'}, {status: 'absent'}],
+    workouts: [{completed: true}, {completed: false}, {}],
+    measurements: [
+      {measured_on: '2026-11-02', created_at: '2026-11-02T10:00:00Z', weight_kg: 72, measurements: {Chest: 40, Waist: 32}},
+      {measured_on: '2026-11-04', created_at: '2026-11-04T10:00:00Z', weight_kg: null, measurements: {Chest: 41}},
+      {measured_on: '2026-11-03', created_at: '2026-11-03T10:00:00Z', weight_kg: 71, measurements: {}}
+    ]
+  }, ['Chest', 'Waist', 'Neck']);
+  assert.equal(metrics.attendance, 2);
+  assert.equal(metrics.workouts, 2);
+  assert.equal(metrics.weight, 71);
+  assert.deepEqual(metrics.measurements, {Chest: 41, Waist: 32, Neck: null});
 });
 
 test('weeks cross year and leap-day boundaries without skipping days', () => {
