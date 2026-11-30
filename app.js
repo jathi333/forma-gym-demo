@@ -388,7 +388,7 @@ function monthlyBody(member) {
   return '<article class="card panel"><div class="ph"><h2>Monthly fitness report</h2><div class="actions"><button class="secondary no-print" id="printMonthly">Generate PDF / Print</button>' + (isStaff() ? '<button class="primary no-print" id="newComment">＋ Trainer comment</button>' : '') + '</div></div><div class="field no-print" style="max-width:260px"><label>Reporting month</label><input id="reportMonth" type="month" value="' + esc(reportMonth) + '"></div><div id="printableMonthly"><div class="notice"><b>' + esc(member.full_name) + '</b><br>' + esc(new Date(reportMonth + '-01T12:00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' })) + '</div><section class="report-section"><h3>Health sessions</h3>' + line(health, (item) => '<li>' + esc(item.report_date) + ' · ' + esc(item.session) + ': ' + esc(item.notes || 'Recorded') + '</li>') + '</section><section class="report-section"><h3>Workout sessions and muscle groups</h3>' + line(workouts, (item) => '<li>' + esc(item.workout_date) + ' · ' + esc(item.session) + ' · ' + esc(item.title) + ': ' + esc((item.muscle_group_names || []).join(', ') || 'No muscle groups') + '</li>') + '</section><section class="report-section"><h3>Diet plan and water</h3>' + line(diet, (item) => '<li>' + esc(item.diet_date) + ' · ' + esc(item.meal) + ': ' + esc(item.food_name) + '</li>') + line(water, (item) => '<li>' + esc(item.intake_date) + ': ' + (Number(item.amount_ml) / 1000).toFixed(2) + ' L</li>') + '</section><section class="report-section"><h3>Trainer/admin comments</h3>' + commentHtml + '</section></div></article>';
 }
 function profileBody(member) {
-  const controls = '<div class="actions"><button class="primary" id="editMember">Edit member</button><button class="' + (member.is_active ? 'danger' : 'primary') + '" id="toggleMember">' + (member.is_active ? 'Deactivate membership' : 'Reactivate membership') + '</button></div>';
+  const controls = '<div class="actions"><button class="primary" id="editMember">Edit member</button><button class="' + (member.is_active ? 'danger' : 'primary') + '" id="toggleMember">' + (member.is_active ? 'Deactivate membership' : 'Reactivate membership') + '</button><button class="danger" id="deleteMember">Delete member</button></div>';
   const membershipDetails = '<p class="hint">Joined ' + esc(member.joining_date) + ' · Membership ' + esc(member.membership_start || '—') + ' to ' + esc(member.membership_expiry || '—') + '</p>';
   return '<article class="card panel"><div class="ph"><h2>Member profile</h2>' + controls + '</div><div class="notice"><b>' + esc(member.full_name) + '</b><br>' + esc(member.email || '') + (member.phone ? ' · ' + esc(member.phone) : '') + membershipDetails + '</div></article>';
 }
@@ -420,6 +420,7 @@ function bindDetail(member) {
   $$('#app [data-comment]').forEach((button) => button.onclick = () => commentForm(memberData.comments.find((item) => item.id === button.dataset.comment)));
   if ($('#editMember')) $('#editMember').onclick = () => memberForm(member);
   if ($('#toggleMember')) $('#toggleMember').onclick = () => toggleMember(member);
+  if ($('#deleteMember')) $('#deleteMember').onclick = () => deleteMemberForm(member);
 }
 
 function modal(title, description, body, submitText) {
@@ -510,6 +511,34 @@ async function toggleMember(member) {
   const { error } = await db.from('members').update({ is_active: action === 'activate' }).eq('id', member.id);
   if (error) return toast(error.message);
   await refreshCurrent(); toast('Membership ' + (action === 'activate' ? 'reactivated.' : 'deactivated.'));
+}
+function deleteMemberForm(member) {
+  if (!navigator.onLine || pendingQueue().length) return toast('Connect to the internet and sync pending changes before deleting a member.');
+  const form = modal('Delete member', 'This permanently deletes the member and their health, workout, diet and other records. This cannot be undone.', '<div class="notice warn">Member: <b>' + esc(member.full_name) + '</b></div><div class="field" style="margin-top:16px"><label>Type DELETE to confirm</label><input name="confirmation" autocomplete="off" required></div>', 'Delete permanently');
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (form.elements.namedItem('confirmation').value !== 'DELETE') return toast('Type DELETE to confirm.');
+    const button = $('button.primary', form);
+    button.disabled = true;
+    try {
+      if (!navigator.onLine || pendingQueue().length) throw new Error('Connect and sync pending changes before deleting a member.');
+      const { data, error } = await db.from('members').delete().eq('id', member.id).eq('role', 'member').select('id');
+      if (error) throw error;
+      if (!data?.length) throw new Error('The member could not be deleted. Refresh and try again.');
+      if (channel) { db.removeChannel(channel); channel = null; }
+      selectedMemberId = undefined;
+      memberData = { health: [], workouts: [], diet: [], water: [], comments: [] };
+      await loadMembers();
+      page = 'overview';
+      $('#modalHost').innerHTML = '';
+      render();
+      toast('Member and associated records deleted.');
+    } catch (error) {
+      toast(userFacingError(error));
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
+  };
 }
 function renderImport() {
   shell('Legacy import', '<div class="head"><div><div class="eyebrow">PRESERVE EXISTING DATA</div><h1>Import browser records</h1><p>Migrate the prior site’s local backup into trainer-managed cloud records.</p></div></div><div class="grid equal"><article class="card panel"><div class="ph"><h2>Import from this browser</h2></div><p class="hint">Reads the old Forma Gym browser data only when it exists on this device.</p><button class="primary" id="importBrowser">Import browser records</button></article><article class="card panel"><div class="ph"><h2>Import JSON backup</h2></div><p class="hint">Use a backup exported by the earlier site.</p><input id="legacyFile" type="file" accept="application/json"><button class="secondary" style="margin-top:10px" id="importFile">Import selected backup</button></article></div><article class="card panel" style="margin-top:14px"><div class="notice warn"><b>Important:</b> imported records remain trainer-managed. Clients do not receive a login.</div></article>', 'import');
