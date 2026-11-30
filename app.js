@@ -160,7 +160,7 @@ async function startApp() {
     return renderLogin('This account has been deactivated. Please contact the gym.');
   }
   currentMember = data;
-  if (!isStaff()) {
+  if (!isAdmin()) {
     await db.auth.signOut();
     return renderLogin('This portal is for trainer accounts only. Your trainer manages your membership record.');
   }
@@ -492,7 +492,7 @@ function memberForm(member) {
   form.onsubmit = async (event) => {
     event.preventDefault();
     const fields = event.currentTarget;
-    const values = { fullName: fields.name.value.trim(), email: fields.email.value.trim() || null, phone: fields.phone.value.trim(), joiningDate: fields.joiningDate.value, membershipStart: fields.membershipStart.value || null, membershipExpiry: fields.membershipExpiry.value || null, membershipPlan: fields.membershipPlan.value.trim(), paymentStatus: fields.paymentStatus.value, branchId: fields.branchId.value || null, profileNotes: fields.notes.value.trim() };
+    const values = { fullName: fields.elements.namedItem('name').value.trim(), email: fields.email.value.trim() || null, phone: fields.phone.value.trim(), joiningDate: fields.joiningDate.value, membershipStart: fields.membershipStart.value || null, membershipExpiry: fields.membershipExpiry.value || null, membershipPlan: fields.membershipPlan.value.trim(), paymentStatus: fields.paymentStatus.value, branchId: fields.branchId.value || null, profileNotes: fields.notes.value.trim() };
     if (edit) {
       const { error } = await db.from('members').update({ full_name: values.fullName, email: values.email, phone: values.phone, joining_date: values.joiningDate, membership_start: values.membershipStart, membership_expiry: values.membershipExpiry, membership_plan: values.membershipPlan, payment_status: values.paymentStatus, branch_id: values.branchId, profile_notes: values.profileNotes }).eq('id', member.id);
       if (error) return toast(error.message);
