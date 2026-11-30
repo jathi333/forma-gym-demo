@@ -7,8 +7,13 @@ create policy "staff read branches" on public.branches for select to authenticat
 
 drop policy if exists "members read permitted profiles" on public.members;
 drop policy if exists "admins manage profiles" on public.members;
-create policy "staff manage member profiles" on public.members for all to authenticated
-  using (public.is_staff()) with check (public.is_staff());
+create policy "staff read member profiles" on public.members for select to authenticated
+  using (public.is_staff());
+create policy "staff create client profiles" on public.members for insert to authenticated
+  with check (public.is_staff() and role = 'member' and auth_user_id is null);
+create policy "staff update client profiles" on public.members for update to authenticated
+  using (public.is_staff() and role = 'member')
+  with check (public.is_staff() and role = 'member');
 
 drop policy if exists "read own or staff health" on public.health_reports;
 drop policy if exists "write own or staff health" on public.health_reports;
@@ -50,7 +55,8 @@ create policy "staff manage measurements" on public.body_measurements for all to
   using (public.is_staff()) with check (public.is_staff());
 
 drop policy if exists "read own or staff progress photos" on public.progress_photos;
-drop policy if exists "write own or staff progress photos" on public.progress_photos for all to authenticated
+drop policy if exists "write own or staff progress photos" on public.progress_photos;
+create policy "staff manage progress photos" on public.progress_photos for all to authenticated
   using (public.is_staff()) with check (public.is_staff());
 
 drop policy if exists "read own or staff monthly comments" on public.monthly_report_comments;
