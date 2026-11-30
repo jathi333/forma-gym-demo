@@ -4,6 +4,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const MUSCLES = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Abs'];
 const MEALS = ['breakfast', 'lunch', 'snacks', 'dinner'];
+const MEASUREMENTS = ['Neck', 'Shoulder', 'Chest', 'Arms', 'Forearms', 'Waist', 'Thighs', 'Calves'];
 const QUEUE_KEY = 'forma-gym-cloud-pending-v1';
 const LEGACY_KEY = 'forma-gym-single-computer-v1';
 
@@ -15,16 +16,17 @@ let branches = [];
 let selectedMemberId;
 let page = 'overview';
 let detailTab = 'health';
-let memberData = { health: [], workouts: [], diet: [], water: [], comments: [] };
+let memberData = emptyMemberData();
 let reportRangeIndex = -1;
-let reportMonth = new Date().toISOString().slice(0, 7);
+let reportMonth = today().slice(0, 7);
 let channel;
 let saving = false;
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
-function today() { return new Date().toISOString().slice(0, 10); }
+function today() { const date = new Date(); return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-'); }
+function emptyMemberData() { return { health: [], workouts: [], diet: [], water: [], comments: [], attendance: [], measurements: [] }; }
 function uuid() { return crypto.randomUUID(); }
 function initials(name) { return String(name || '?').split(/\s+/).map((word) => word[0]).join('').slice(0, 2).toUpperCase(); }
 function isStaff() { return currentMember && ['admin', 'trainer'].includes(currentMember.role); }
@@ -185,7 +187,7 @@ async function loadBranches() {
 }
 async function loadMemberData(memberId) {
   if (!memberId) {
-    memberData = { health: [], workouts: [], diet: [], water: [], comments: [] };
+    memberData = emptyMemberData();
     return;
   }
   const queries = await Promise.all([
@@ -193,11 +195,13 @@ async function loadMemberData(memberId) {
     db.from('workout_records').select('*').eq('member_id', memberId).order('workout_date', { ascending: false }),
     db.from('diet_entries').select('*').eq('member_id', memberId).order('diet_date', { ascending: false }),
     db.from('water_intake').select('*').eq('member_id', memberId).order('intake_date', { ascending: false }),
-    db.from('monthly_report_comments').select('*').eq('member_id', memberId).order('report_month', { ascending: false }).order('created_at', { ascending: false })
+    db.from('monthly_report_comments').select('*').eq('member_id', memberId).order('report_month', { ascending: false }).order('created_at', { ascending: false }),
+    db.from('member_attendance').select('*').eq('member_id', memberId).order('attendance_date', { ascending: false }),
+    db.from('body_measurements').select('*').eq('member_id', memberId).order('measured_on', { ascending: false }).order('created_at', { ascending: false })
   ]);
   const error = queries.find((result) => result.error)?.error;
   if (error) throw error;
-  memberData = { health: queries[0].data || [], workouts: queries[1].data || [], diet: queries[2].data || [], water: queries[3].data || [], comments: queries[4].data || [] };
+  memberData = { health: queries[0].data || [], workouts: queries[1].data || [], diet: queries[2].data || [], water: queries[3].data || [], comments: queries[4].data || [], attendance: queries[5].data || [], measurements: queries[6].data || [] };
 }
 async function refreshCurrent(quiet = false) {
   try {
@@ -268,12 +272,13 @@ async function persist(change) {
 }
 async function flushQueue() {
   if (!navigator.onLine || !db || !pendingQueue().length) return;
-  const remaining = [];
+  const queue = pendingQueue();
+  let remaining = [];
   saving = true; setStatus();
-  for (const change of pendingQueue()) {
-    try { await applyChange(change); }
+  for (let index = 0; index < queue.length; index++) {
+    try { await applyChange(queue[index]); }
     catch (error) {
-      remaining.push(change);
+      remaining = queue.slice(index);
       if (error.code === 'CONFLICT') toast('A queued change conflicted with a newer record. It was kept for review.');
       break;
     }
@@ -322,7 +327,7 @@ function renderDetail() {
   const member = selectedMember();
   if (!member) return renderOverview();
   const membership = isStaff() ? ' · ' + esc(member.membership_plan) + ' · <span class="badge ' + (member.is_active ? '' : 'inactive') + '">' + (member.is_active ? 'active' : 'inactive') + '</span>' : '';
-  const tabs = tabButton('health', 'Health reports') + tabButton('workouts', 'Workouts') + tabButton('diet', 'Diet plan') + tabButton('weekly', 'Weekly report') + tabButton('monthly', 'Monthly reports') + tabButton('profile', isStaff() ? 'Member profile' : 'My profile');
+  const tabs = tabButton('health', 'Health reports') + tabButton('attendance', 'Attendance') + tabButton('measurements', 'Measurements') + tabButton('workouts', 'Workouts') + tabButton('diet', 'Diet plan') + tabButton('weekly', 'Weekly report') + tabButton('monthly', 'Monthly reports') + tabButton('profile', isStaff() ? 'Member profile' : 'My profile');
   shell(isStaff() ? member.full_name : 'My dashboard', '<div class="head"><div><div class="eyebrow">' + (isStaff() ? 'INDIVIDUAL MEMBER RECORD' : 'MY MEMBER DASHBOARD') + '</div><h1>' + esc(member.full_name) + '</h1><p>' + esc(member.member_code || 'Member') + membership + '</p></div><div class="actions">' + (isStaff() ? '<button id="backMembers" class="secondary">← Members</button>' : '') + '</div></div><div class="tabs">' + tabs + '</div>' + detailBody(member), 'detail');
   $$('#app [data-tab]').forEach((button) => button.onclick = () => { detailTab = button.dataset.tab; render(); });
   if ($('#backMembers')) $('#backMembers').onclick = () => { page = 'overview'; render(); };
@@ -331,11 +336,24 @@ function renderDetail() {
 
 function detailBody(member) {
   if (detailTab === 'health') return healthBody(member);
+  if (detailTab === 'attendance') return attendanceBody();
+  if (detailTab === 'measurements') return measurementsBody();
   if (detailTab === 'workouts') return workoutBody(member);
   if (detailTab === 'diet') return dietBody(member);
   if (detailTab === 'weekly') return weeklyBody(member);
   if (detailTab === 'monthly') return monthlyBody(member);
   return profileBody(member);
+}
+function attendanceBody() {
+  const rows = memberData.attendance.map((entry) => '<div class="item-row"><div><b>' + esc(entry.attendance_date) + '</b><p class="hint">' + esc(entry.status[0].toUpperCase() + entry.status.slice(1)) + '</p></div><button class="secondary" data-attendance="' + esc(entry.id) + '">Edit</button></div>').join('');
+  return '<div class="head"><div><div class="eyebrow">DAILY ATTENDANCE</div><h1>Attendance</h1><p>Mark each member present, absent or late for a date.</p></div><button class="primary" id="newAttendance">＋ Mark attendance</button></div><article class="card panel"><div class="ph"><h2>Attendance history</h2></div>' + (rows || '<div class="empty">No attendance recorded yet.</div>') + '</article>';
+}
+function measurementsBody() {
+  const rows = memberData.measurements.map((entry) => {
+    const values = MEASUREMENTS.filter((name) => entry.measurements?.[name] != null && entry.measurements[name] !== '').map((name) => '<span class="tag">' + esc(name) + ': ' + esc(entry.measurements[name]) + ' in</span>').join('');
+    return '<div class="item-row"><div><b>' + esc(entry.measured_on) + '</b>' + (entry.weight_kg != null ? '<p class="hint">Weight: ' + esc(entry.weight_kg) + ' kg</p>' : '') + '<div class="tagrow">' + (values || '<span class="hint">No measurements entered</span>') + '</div></div><button class="secondary" data-measurement="' + esc(entry.id) + '">Edit</button></div>';
+  }).join('');
+  return '<div class="head"><div><div class="eyebrow">BODY MEASUREMENTS</div><h1>Measurements</h1><p>Track body measurements in inches and weight in kilograms.</p></div><button class="primary" id="newMeasurement">＋ Add measurements</button></div><article class="card panel"><div class="ph"><h2>Measurement history</h2></div>' + (rows || '<div class="empty">No measurements recorded yet.</div>') + '</article>';
 }
 function healthBody(member) {
   const current = memberData.health.filter((entry) => entry.report_date === today());
@@ -366,15 +384,14 @@ function weeklyBody(member) {
   if (reportRangeIndex < 0 || reportRangeIndex >= ranges.length) reportRangeIndex = ranges.length - 1;
   const range = ranges[reportRangeIndex];
   const summary = weeklySummary(range, memberData);
-  const sessions = SESSIONS.map((session) => {
-    const entry = summary.health.find((item) => item.session === session);
-    return '<li><b>' + session[0].toUpperCase() + session.slice(1) + ':</b> ' + (entry ? esc(entry.notes || 'Recorded') : 'No Data') + '</li>';
-  }).join('');
+  const sessions = summary.health.length ? summary.health.map((entry) => '<li><b>' + esc(entry.report_date) + ' · ' + esc(entry.session) + ':</b> ' + esc(entry.notes || 'Recorded') + '</li>').join('') : '<li>No Data</li>';
   const workout = summary.workouts.length ? summary.workouts.map((item) => '<li>' + esc(item.workout_date) + ' · ' + esc(item.title) + ' · ' + esc((item.muscle_group_names || []).join(', ') || 'No muscle groups') + '</li>').join('') : '<li>No Data</li>';
   const diet = summary.diet.length ? summary.diet.map((item) => '<li>' + esc(item.diet_date) + ' · ' + esc(item.meal) + ': ' + esc(item.food_name) + '</li>').join('') : '<li>No Data</li>';
   const water = summary.water.length ? summary.water.map((item) => '<li>' + esc(item.intake_date) + ': ' + (Number(item.amount_ml) / 1000).toFixed(2) + ' L</li>').join('') : '<li>No Data</li>';
+  const attendance = summary.attendance.length ? summary.attendance.map((item) => '<li>' + esc(item.attendance_date) + ': ' + esc(item.status) + '</li>').join('') : '<li>No Data</li>';
+  const measurements = summary.measurements.length ? summary.measurements.map((item) => '<li>' + esc(item.measured_on) + ': ' + esc(MEASUREMENTS.filter((name) => item.measurements?.[name] != null).map((name) => name + ' ' + item.measurements[name] + ' in').join(', ') || 'No body measurements') + (item.weight_kg != null ? ' · ' + esc(item.weight_kg) + ' kg' : '') + '</li>').join('') : '<li>No Data</li>';
   const options = ranges.map((item, index) => '<option value="' + index + '" ' + (index === reportRangeIndex ? 'selected' : '') + '>Week ' + (index + 1) + ' · ' + esc(item.start) + ' – ' + esc(item.end) + '</option>').join('');
-  return '<article class="card panel"><div class="ph"><h2>Weekly report</h2><button class="secondary no-print" id="printWeekly">Print / PDF</button></div><div class="field" style="max-width:400px"><label>Reporting period</label><select id="weekRange">' + options + '</select></div><div class="notice"><b>' + esc(range.start) + ' – ' + esc(range.end) + '</b><br>Reports begin on the actual joining date; later periods run Monday through Sunday.</div><div class="grid equal" style="margin-top:14px"><section class="report-section"><h3>Health sessions</h3><ul>' + sessions + '</ul><h3>Workouts and muscle groups</h3><ul>' + workout + '</ul></section><section class="report-section"><h3>Diet plan</h3><ul>' + diet + '</ul><h3>Water intake</h3><ul>' + water + '</ul></section></div></article>';
+  return '<article class="card panel"><div class="ph"><h2>Weekly report</h2><button class="secondary no-print" id="printWeekly">Print / PDF</button></div><div class="field" style="max-width:400px"><label>Reporting period</label><select id="weekRange">' + options + '</select></div><div class="notice"><b>' + esc(range.start) + ' – ' + esc(range.end) + '</b><br>Week 1 begins on the joining date. Each week covers seven days.</div><div class="grid equal" style="margin-top:14px"><section class="report-section"><h3>Attendance</h3><ul>' + attendance + '</ul><h3>Health sessions</h3><ul>' + sessions + '</ul><h3>Workouts and muscle groups</h3><ul>' + workout + '</ul></section><section class="report-section"><h3>Measurements</h3><ul>' + measurements + '</ul><h3>Diet plan</h3><ul>' + diet + '</ul><h3>Water intake</h3><ul>' + water + '</ul></section></div></article>';
 }
 function monthlyBody(member) {
   const range = monthBounds(reportMonth);
@@ -394,6 +411,10 @@ function profileBody(member) {
 }
 
 function bindDetail(member) {
+  if ($('#newAttendance')) $('#newAttendance').onclick = () => attendanceForm();
+  $$('#app [data-attendance]').forEach((button) => button.onclick = () => attendanceForm(memberData.attendance.find((item) => item.id === button.dataset.attendance)));
+  if ($('#newMeasurement')) $('#newMeasurement').onclick = () => measurementForm();
+  $$('#app [data-measurement]').forEach((button) => button.onclick = () => measurementForm(memberData.measurements.find((item) => item.id === button.dataset.measurement)));
   if ($('#newHealth')) $('#newHealth').onclick = () => healthForm();
   $$('#app [data-new-health]').forEach((button) => button.onclick = () => healthForm(null, button.dataset.newHealth));
   $$('#app [data-health]').forEach((button) => button.onclick = () => healthForm(memberData.health.find((item) => item.id === button.dataset.health)));
@@ -429,6 +450,42 @@ function modal(title, description, body, submitText) {
   $('#modalClose').onclick = close; $('#modalCancel').onclick = close;
   $('#modalBg').onclick = (event) => { if (event.target.id === 'modalBg') close(); };
   return $('#modalForm');
+}
+function attendanceForm(record) {
+  const form = modal(record ? 'Edit attendance' : 'Mark attendance', 'One attendance status is kept per member per day.', '<div class="formgrid"><div class="field"><label>Date</label><input name="date" type="date" required value="' + esc(record?.attendance_date || today()) + '"></div><div class="field"><label>Status</label><select name="status">' + ['present', 'absent', 'late'].map((status) => '<option value="' + status + '" ' + ((record?.status || 'present') === status ? 'selected' : '') + '>' + status[0].toUpperCase() + status.slice(1) + '</option>').join('') + '</select></div></div>', 'Save attendance');
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const date = form.elements.namedItem('date').value;
+    const existing = memberData.attendance.find((item) => item.attendance_date === date);
+    if (record && existing && existing.id !== record.id) return toast('Attendance already exists for that date. Edit that entry instead.');
+    const target = record || existing;
+    const id = target?.id || uuid();
+    const payload = { member_id: selectedMember().id, attendance_date: date, status: form.elements.namedItem('status').value };
+    try {
+      await persist(target ? { mode: 'update', table: 'member_attendance', id, expected: target.updated_at, data: payload } : { mode: 'insert', table: 'member_attendance', id, data: { id, ...payload } });
+      $('#modalHost').innerHTML = '';
+    } catch { /* The error was displayed; leave the form open. */ }
+  };
+}
+function measurementForm(record) {
+  const inputs = MEASUREMENTS.map((name) => '<div class="field"><label>' + name + ' (in)</label><input name="measure_' + name + '" type="number" min="0" step="0.01" value="' + esc(record?.measurements?.[name] ?? '') + '"></div>').join('');
+  const form = modal(record ? 'Edit measurements' : 'Add measurements', 'Enter the measurements you have in inches. Weight is optional and recorded in kilograms.', '<div class="formgrid"><div class="field"><label>Date</label><input name="date" type="date" required value="' + esc(record?.measured_on || today()) + '"></div><div class="field"><label>Weight (kg)</label><input name="weight" type="number" min="0" step="0.01" value="' + esc(record?.weight_kg ?? '') + '"></div>' + inputs + '</div>', 'Save measurements');
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const measurements = { ...(record?.measurements || {}) };
+    for (const name of MEASUREMENTS) {
+      const value = form.elements.namedItem('measure_' + name).value;
+      if (value === '') delete measurements[name]; else measurements[name] = Number(value);
+    }
+    const weight = form.elements.namedItem('weight').value;
+    if (!Object.keys(measurements).length && weight === '') return toast('Enter at least one measurement or weight.');
+    const id = record?.id || uuid();
+    const payload = { member_id: selectedMember().id, measured_on: form.elements.namedItem('date').value, weight_kg: weight === '' ? null : Number(weight), measurements };
+    try {
+      await persist(record ? { mode: 'update', table: 'body_measurements', id, data: payload } : { mode: 'insert', table: 'body_measurements', id, data: { id, ...payload } });
+      $('#modalHost').innerHTML = '';
+    } catch { /* The error was displayed; leave the form open. */ }
+  };
 }
 function healthForm(record, defaultSession) {
   const data = record || {};
@@ -527,7 +584,7 @@ function deleteMemberForm(member) {
       if (!data?.length) throw new Error('The member could not be deleted. Refresh and try again.');
       if (channel) { db.removeChannel(channel); channel = null; }
       selectedMemberId = undefined;
-      memberData = { health: [], workouts: [], diet: [], water: [], comments: [] };
+      memberData = emptyMemberData();
       await loadMembers();
       page = 'overview';
       $('#modalHost').innerHTML = '';

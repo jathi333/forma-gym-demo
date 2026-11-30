@@ -25,9 +25,9 @@ export function weeklyRanges(joiningDate, throughDate) {
 
   const ranges = [];
   let start = joined;
-  let end = endOfSunday(start);
+  let end = addDays(start, 6);
   while (start <= through) {
-    ranges.push({ start, end: end < through ? end : through });
+    ranges.push({ start, end });
     start = addDays(end, 1);
     end = addDays(start, 6);
   }
@@ -52,11 +52,15 @@ export function weeklySummary(range, data) {
   const workouts = (data.workouts || []).filter((item) => rangeIncludes(range, item.workout_date));
   const diet = (data.diet || []).filter((item) => rangeIncludes(range, item.diet_date));
   const water = (data.water || []).filter((item) => rangeIncludes(range, item.intake_date));
+  const attendance = (data.attendance || []).filter((item) => rangeIncludes(range, item.attendance_date));
+  const measurements = (data.measurements || []).filter((item) => rangeIncludes(range, item.measured_on));
   return {
     health,
     workouts,
     diet,
     water,
+    attendance,
+    measurements,
     sessionCount: SESSIONS.filter((session) => health.some((item) => item.session === session)).length
   };
 }
