@@ -1,4 +1,5 @@
 import { SESSIONS, monthBounds, weeklyRanges, weeklySummary, weekComparisonMetrics } from './src/reporting.js';
+import { workoutChange, missingLegacyWorkouts } from './src/workouts.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -533,8 +534,7 @@ function workoutForm(record) {
     const member = selectedMember();
     const exerciseData = fields.exercise.value.trim() ? [{ exercise_name: fields.exercise.value.trim(), sets: fields.sets.value ? Number(fields.sets.value) : null, reps: fields.reps.value ? Number(fields.reps.value) : null }] : [];
     const payload = { member_id: member.id, workout_date: fields.date.value, session: fields.session.value, title: fields.title.value.trim(), notes: fields.notes.value.trim(), exercises: exerciseData, muscle_group_names: groups, completed: true };
-    const existing = memberData.workouts.find((item) => item.member_id === member.id && item.workout_date === payload.workout_date && item.session === payload.session);
-    const change = record || existing ? { mode: 'update', table: 'workout_records', id: (record || existing).id, expected: (record || existing).updated_at, data: payload } : { mode: 'insert', table: 'workout_records', id: uuid(), data: { id: uuid(), ...payload } };
+    const change = workoutChange(record, payload, record ? null : uuid());
     await persist(change); $('#modalHost').innerHTML = '';
   };
 }
@@ -642,7 +642,15 @@ async function importLegacy(legacy) {
       const { data: saved, error } = await db.from('members').upsert(profile, { onConflict: 'member_code' }).select('id').single();
       if (error) throw error;
       const workouts = (old.workoutHistory || []).slice(0, 3 * 365).map((item, index) => ({ id: uuid(), member_id: saved.id, workout_date: item.date || old.joiningDate || today(), session: ['morning', 'afternoon', 'evening'][index % 3], title: item.name || item.exerciseName || 'Workout', notes: item.notes || '', exercises: item.exercises || [], muscle_group_names: item.muscleGroups || [], completed: item.completed !== false }));
-      if (workouts.length) await db.from('workout_records').upsert(workouts, { onConflict: 'member_id,workout_date,session', ignoreDuplicates: true });
+      if (workouts.length) {
+        const { data: existingWorkouts, error: readError } = await db.from('workout_records').select('workout_date,session,title,notes,exercises,muscle_group_names,completed').eq('member_id', saved.id);
+        if (readError) throw readError;
+        const missing = missingLegacyWorkouts(existingWorkouts || [], workouts);
+        if (missing.length) {
+          const { error: workoutError } = await db.from('workout_records').insert(missing);
+          if (workoutError) throw workoutError;
+        }
+      }
       const attendance = (old.attendance || []).map((item) => ({ id: uuid(), member_id: saved.id, attendance_date: item.date, status: item.status || 'present' }));
       if (attendance.length) await db.from('member_attendance').upsert(attendance, { onConflict: 'member_id,attendance_date', ignoreDuplicates: true });
       const measurements = (old.measurementHistory || []).map((item) => ({ id: uuid(), member_id: saved.id, measured_on: item.date, measurements: item.values || {} }));
